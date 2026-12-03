@@ -22,27 +22,43 @@ module Essenfont
 
     # In-memory manifest built from a pre-parsed hash. Useful in tests.
     def self.from_hash(hash)
-      Collection.new(entries: hash.fetch("donors", []).map { |h| Entry.new(h) })
+      Collection.new(entries: hash.fetch("donors", []).map { |h| Entry.new(h) },
+                     conditions: hash["accepted_with_conditions"] || [])
     end
 
     class Collection
       include Enumerable
 
-      def initialize(path: nil, entries: nil)
+      # One `accepted_with_conditions` policy entry: a license whose
+      # terms are more restrictive than OFL and survive into the output
+      # (e.g. FSung-NC's no-commercial-use grant).
+      Condition = Struct.new(:id, :donor, :restriction, :restriction_summary,
+                             :statement, :applies_to, keyword_init: true) do
+        # Human-readable summary of the condition, for attribution files.
+        def restriction_note
+          summary = restriction_summary.to_s.strip
+          summary.empty? ? restriction.to_s.tr("-", " ") : summary
+        end
+      end
+
+      def initialize(path: nil, entries: nil, conditions: nil)
         if entries
           @entries = entries
+          @conditions = Array(conditions).map { |h| build_condition(h) }
         elsif path
           raise Essenfont::Otc::Errors::ManifestMissing,
                 "manifest not found: #{path}" unless File.exist?(path)
 
-          @entries = parse(File.read(path))
+          data = parse(File.read(path))
+          @entries = data.fetch("donors", []).map { |h| Entry.new(h) }
+          @conditions = Array(data["accepted_with_conditions"]).map { |h| build_condition(h) }
         else
           raise ArgumentError, "Manifest::Collection requires path: or entries:"
         end
         freeze
       end
 
-      attr_reader :entries
+      attr_reader :entries, :conditions
 
       def each(&)
         @entries.each(&)
@@ -68,12 +84,39 @@ module Essenfont
         @entries.flat_map(&:covers).uniq
       end
 
+      # License ids declared under `accepted_with_conditions` — donors
+      # carrying one of them embed extra terms that outlive the build.
+      # @return [Array<String>]
+      def restricted_licenses
+        @conditions.map(&:id)
+      end
+
+      # Whether a donor's license carries extra conditions.
+      def restricted?(entry)
+        restricted_licenses.include?(entry.license)
+      end
+
+      # The policy entry for a license id, or nil.
+      def condition_for(license)
+        @conditions.find { |c| c.id == license }
+      end
+
       private
 
+      # @param attrs [Hash<String, Object>] one `accepted_with_conditions` entry
+      def build_condition(attrs)
+        Condition.new(
+          id: attrs["id"],
+          donor: attrs["donor"],
+          restriction: attrs["restriction"],
+          restriction_summary: attrs["restriction_summary"],
+          statement: attrs["statement"],
+          applies_to: Array(attrs["applies_to"]).map(&:to_s)
+        )
+      end
+
       def parse(yaml_str)
-        data = YAML.safe_load(yaml_str)
-        donors = data.fetch("donors", [])
-        donors.map { |h| Entry.new(h) }
+        YAML.safe_load(yaml_str)
       end
     end
   end

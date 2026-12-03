@@ -7,35 +7,69 @@ require "zip"
 
 module Essenfont
   module Release
-    # LicensePack: OFL attribution pack for the assembled font.
+    # LicensePack: attribution pack for the assembled font.
     #
     # Emits LICENSE-SOURCES.md (per-donor summary), license-overview.csv,
-    # fsung-nc-filter.txt (non-commercial codepoint list), LICENSE.md
-    # (concatenated donor licenses), and license-pack.zip.
+    # fsung-nc-filter.txt (codepoints under a restricted license),
+    # LICENSE.md (every donor's copyright notice + full license text,
+    # resolved by {LicenseText}), and license-pack.zip.
+    #
+    # A donor whose license text cannot be resolved fails the release
+    # before any file is written (essenfont/essenfont#65: every section
+    # used to ship a "(license file not found)" placeholder).
     module LicensePack
-      NC_RESTRICTED_LABELS = %i[fsung_m fsung_2 fsung_3 fsung_x].freeze
-
       module_function
 
       # @param out_dir [String] release output directory
       # @param cp_map [Essenfont::CpMap, nil] codepoint→donor map (nil = block-only summary)
-      def emit(out_dir:, cp_map: nil)
+      # @param manifest [Essenfont::Manifest::Collection] donor registry
+      # @param attributions [Release::Attributions] the ATTRIBUTIONS.md record
+      # @param license_path [String] the SIL OFL 1.1 template (the repo's LICENSE)
+      def emit(out_dir:, cp_map: nil, manifest: Essenfont::Manifest.load,
+               attributions: Attributions.load, license_path: LicenseText::Ofl::LICENSE_PATH)
+        texts = resolve_texts(manifest, attributions, license_path)
+        cps_by_donor = group_codepoints_by_donor(cp_map)
+
         pack_dir = File.join(out_dir, "license-pack")
         FileUtils.mkdir_p(pack_dir)
 
-        manifest = Essenfont::Manifest.load
-        cps_by_donor = group_codepoints_by_donor(cp_map)
-        donor_dir = File.expand_path("../../references/input-fonts", __dir__)
-
-        emit_markdown(pack_dir, manifest, cps_by_donor)
+        emit_markdown(pack_dir, manifest, cps_by_donor, attributions)
         emit_csv(pack_dir, manifest, cps_by_donor)
-        emit_nc_filter(pack_dir, cps_by_donor)
-        emit_concat_license(pack_dir, manifest, donor_dir)
+        emit_nc_filter(pack_dir, manifest, cps_by_donor)
+        emit_concat_license(pack_dir, manifest, cps_by_donor, texts)
         zip_pack(out_dir, pack_dir)
 
-        total_cps = cps_by_donor.values.sum(&:size)
-        nc_cps = NC_RESTRICTED_LABELS.sum { |l| cps_by_donor[l]&.size || 0 }
+        nc_cps = restricted_codepoints(manifest, cps_by_donor).size
         puts "  license-pack: #{manifest.size} donors, #{nc_cps} NC cps"
+      end
+
+      # Resolve the license text of every donor.
+      # @raise [LicenseText::UnresolvedError] listing every unresolved donor
+      # @return [Hash{Symbol => LicenseText::Text}] keyed by donor label
+      def resolve_texts(manifest, attributions, license_path)
+        ofl_text = File.exist?(license_path) ? LicenseText::Ofl.license_text(license_path) : nil
+
+        errors = []
+        texts = manifest.each_with_object({}) do |entry, resolved|
+          attribution = attributions.find_by_file(File.basename(entry.file.to_s))
+          begin
+            resolved[entry.label] = LicenseText.resolve(
+              entry,
+              name_records: LicenseText.donor_name_records(entry),
+              attribution: attribution,
+              ofl_text: ofl_text
+            )
+          rescue LicenseText::UnresolvedError => e
+            errors << "  - #{e.message}"
+          end
+        end
+
+        unless errors.empty?
+          raise LicenseText::UnresolvedError,
+                "license text unresolved for #{errors.size} donor(s):\n#{errors.join("\n")}"
+        end
+
+        texts
       end
 
       def group_codepoints_by_donor(cp_map)
@@ -46,8 +80,21 @@ module Essenfont
         end
       end
 
-      def emit_markdown(pack_dir, manifest, cps_by_donor)
-        out = ["# Essenfont license sources", "", "Assembled from #{manifest.size} donor fonts. Per-donor attribution:", ""]
+      # Donors whose license carries extra conditions (FSung-NC).
+      # @return [Array<Essenfont::Manifest::Entry>]
+      def restricted_entries(manifest)
+        manifest.select { |entry| manifest.restricted?(entry) }
+      end
+
+      # Codepoints assigned to restricted donors, sorted and unique.
+      # @return [Array<Integer>]
+      def restricted_codepoints(manifest, cps_by_donor)
+        restricted_entries(manifest).flat_map { |e| cps_by_donor[e.label] || [] }.sort.uniq
+      end
+
+      def emit_markdown(pack_dir, manifest, cps_by_donor, attributions)
+        out = ["# Essenfont license sources", "",
+               "Assembled from #{manifest.size} donor fonts. Per-donor attribution:", ""]
 
         manifest.each do |entry|
           cps = cps_by_donor[entry.label] || []
@@ -55,16 +102,17 @@ module Essenfont
           out << ""
           out << "- Files: #{Array(entry.file).join(', ')}"
           out << "- Covers: #{cps.size} codepoints"
-          if NC_RESTRICTED_LABELS.include?(entry.label)
-            out << "- **Restriction:** non-commercial use only for these glyphs."
-            out << "  See https://fgwang.blogspot.com/ for permission."
+          if manifest.restricted?(entry)
+            out << "- **Restriction:** #{manifest.condition_for(entry.license)&.restriction_note}"
+            author = attributions.find_by_file(File.basename(entry.file.to_s))&.author
+            out << "  Contact for permission: #{author}" if author
           end
           out << "- Source: #{entry.url}" if entry.url
           out << ""
         end
 
         total_cps = cps_by_donor.values.sum(&:size)
-        nc_cps = NC_RESTRICTED_LABELS.sum { |l| cps_by_donor[l]&.size || 0 }
+        nc_cps = restricted_codepoints(manifest, cps_by_donor).size
         ofl_cps = total_cps - nc_cps
         out << "## Summary"
         out << ""
@@ -91,40 +139,54 @@ module Essenfont
         end
       end
 
-      def emit_nc_filter(pack_dir, cps_by_donor)
-        nc_cps = NC_RESTRICTED_LABELS.flat_map { |l| cps_by_donor[l] || [] }.sort.uniq
+      # Codepoints under a restricted license, one uppercase hex value
+      # per line, numerically sorted and without a header — the format
+      # TODO.enhancements/09-license-attribution-pack.md documents for
+      # `comm -23 my-cps.txt fsung-nc-filter.txt`.
+      def emit_nc_filter(pack_dir, manifest, cps_by_donor)
+        nc_cps = restricted_codepoints(manifest, cps_by_donor)
         File.write(File.join(pack_dir, "fsung-nc-filter.txt"),
-                   nc_cps.map { |cp| cp.to_s(16).upcase }.join("\n") + "\n")
+                   "#{nc_cps.map { |cp| format('%04X', cp) }.join("\n")}\n")
       end
 
-      def emit_concat_license(pack_dir, manifest, donor_dir)
-        out = []
+      # LICENSE.md: every donor's copyright notice + full license text.
+      def emit_concat_license(pack_dir, manifest, cps_by_donor, texts)
+        out = [
+          "# Essenfont — donor license texts", "",
+          "essenfont v#{Essenfont::Otc::Version::STRING} assembles glyphs from " \
+          "#{manifest.size} donor fonts. Each section carries the donor's " \
+          "copyright notice together with the full text of the license its " \
+          "glyphs are redistributed under. The attribution record is " \
+          "`references/input-fonts/ATTRIBUTIONS.md`."
+        ]
+
         manifest.each_with_index do |entry, i|
-          license_file = find_license_file(donor_dir, entry.label)
+          text = texts.fetch(entry.label)
+          cps = cps_by_donor[entry.label] || []
+
           out << "---" if i.positive?
           out << ""
           out << "# #{entry.family} (#{entry.label})"
           out << ""
-          if license_file && File.exist?(license_file)
-            out << File.read(license_file)
-          else
-            out << "(license file not found; see #{entry.url || 'the donor source'})"
+          out << "- License: #{text.license} — #{text.title}"
+          out << "- Copyright: #{text.copyright}"
+          out << "- License notice: #{text.notice}" unless text.notice.to_s.strip.empty?
+          out << "- Author: #{entry.author}" unless entry.author.to_s.strip.empty?
+          out << "- Source: #{entry.url}" if entry.url
+          out << "- Files: #{Array(entry.file).join(', ')}"
+          out << "- Covers: #{cps.size} codepoints"
+          if manifest.restricted?(entry)
+            out << "- **Restriction:** #{manifest.condition_for(entry.license)&.restriction_note} " \
+                   "(#{entry.license})"
           end
+          out << ""
+
+          out << "## #{text.title}"
+          out << ""
+          out << text.body
           out << ""
         end
         File.write(File.join(pack_dir, "LICENSE.md"), out.join("\n"))
-      end
-
-      def find_license_file(donor_dir, label)
-        label_str = label.to_s
-        %w[LICENSE LICENSE.txt LICENSE.md OFL.txt OFL.md COPYING NOTICE].each do |name|
-          [
-            File.join(donor_dir, label_str, name),
-            File.join(donor_dir, "#{label_str}_#{name}"),
-            File.join(donor_dir, name)
-          ].each { |c| return c if File.exist?(c) }
-        end
-        nil
       end
 
       def zip_pack(out_dir, pack_dir)
@@ -133,10 +195,10 @@ module Essenfont
         end
       end
 
-      def pct(n, total)
+      def pct(part, total)
         return "0%" if total.zero?
 
-        "#{(n.to_f / total * 100).round(1)}%"
+        "#{(part.to_f / total * 100).round(1)}%"
       end
     end
   end

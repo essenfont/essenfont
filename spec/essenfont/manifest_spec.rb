@@ -92,6 +92,67 @@ RSpec.describe Essenfont::Manifest do
     end
   end
 
+  describe "license policy" do
+    let(:policy_yaml) do
+      <<~YAML
+        accepted_with_conditions:
+          - id: FSung-NC
+            donor: "F.G. Wang — FSung"
+            restriction: no-commercial-use
+            restriction_summary: "Commercial use of FSung-derived glyphs is prohibited."
+            statement: |
+              現將此成果無條件分享出來
+            applies_to: [fsung-m, fsung-2]
+        donors:
+          - label: fsung-m
+            family: Full-Sung
+            file: FSung-m.ttf
+            license: FSung-NC
+            author: "F.G. Wang"
+          - label: noto-sans
+            family: Noto Sans
+            file: NotoSans-Regular.ttf
+            license: OFL
+      YAML
+    end
+
+    let(:policy) do
+      Tempfile.create(["policy", ".yml"]) do |f|
+        f.write(policy_yaml)
+        f.close
+        described_class.load(path: f.path)
+      end
+    end
+
+    it "exposes the accepted_with_conditions licenses as restricted" do
+      expect(policy.restricted_licenses).to eq(["FSung-NC"])
+      expect(policy.restricted?(policy.find("fsung-m"))).to be true
+      expect(policy.restricted?(policy.find("noto-sans"))).to be false
+    end
+
+    it "exposes the condition statement and summary" do
+      condition = policy.condition_for("FSung-NC")
+      expect(condition.statement).to eq("現將此成果無條件分享出來\n")
+      expect(condition.restriction_note).to eq("Commercial use of FSung-derived glyphs is prohibited.")
+      expect(condition.applies_to).to eq(%w[fsung-m fsung-2])
+      expect(policy.condition_for("OFL")).to be_nil
+    end
+
+    it "exposes the manifest author on entries" do
+      expect(policy.find("fsung-m").author).to eq("F.G. Wang")
+      expect(policy.find("noto-sans").author).to be_nil
+    end
+
+    it "reads from_hash with the same policy" do
+      from_hash = described_class.from_hash(
+        "donors" => [{ "label" => "fsung-m", "license" => "FSung-NC", "file" => "FSung-m.ttf" }],
+        "accepted_with_conditions" => [{ "id" => "FSung-NC", "restriction" => "no-commercial-use" }]
+      )
+      expect(from_hash.restricted_licenses).to eq(["FSung-NC"])
+      expect(from_hash.condition_for("FSung-NC").restriction_note).to eq("no commercial use")
+    end
+  end
+
   it "raises ManifestMissing on a nonexistent file" do
     expect { described_class.load(path: "/nope/manifest.yml") }
       .to raise_error(Essenfont::Otc::Errors::ManifestMissing, /manifest not found/)

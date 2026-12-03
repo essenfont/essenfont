@@ -11,9 +11,11 @@ module Essenfont
   # in scripts/emit_*.rb and scripts/release.rb delegate here —
   # previously each had its own copy of the logic, and they had drifted.
   module Release
+    autoload :Attributions,     "essenfont/release/attributions"
     autoload :CoverageManifest, "essenfont/release/coverage_manifest"
     autoload :IdentityGate,     "essenfont/release/identity_gate"
     autoload :LicensePack,      "essenfont/release/license_pack"
+    autoload :LicenseText,      "essenfont/release/license_text"
     autoload :ManifestWriter,   "essenfont/release/manifest_writer"
     autoload :NpmPackage,       "essenfont/release/npm_package"
     autoload :Provenance,       "essenfont/release/provenance"
