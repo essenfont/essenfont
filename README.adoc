@@ -7,7 +7,7 @@
 The Fontist universal Unicode 17 font — one font, every assigned codepoint.
 
 image:https://img.shields.io/badge/Unicode-17.0.0-blue.svg[Unicode 17]
-image:https://img.shields.io/badge/license-OFL-success.svg[OFL]
+image:https://img.shields.io/badge/license-OFL%201.1%20%2B%20FSung--NC-yellow.svg[OFL 1.1 + FSung-NC]
 image:https://img.shields.io/badge/format-OTC-informational[OTC]
 image:https://img.shields.io/badge/build-Ruby%20%2B%20fontisan-red[Ruby + fontisan]
 
@@ -32,13 +32,28 @@ NotoSerifTaiYo + Symbola + BabelStone + ~138 total). The build script
 reads each donor via `fontisan` and copies the relevant glyphs into
 essenfont's glyph set.
 
+*License.* essenfont is distributed under the SIL Open Font License
+1.1, and its CJK ideographs are derived from Full-Sung (FSung), which
+F.G. Wang grants for non-commercial use only — that grant is not the
+OFL. The v0.6.2 release's `license-overview.csv` records 181 donors
+under the OFL covering 55,932 codepoints and 5 FSung donors under
+FSung-NC covering 96,725 codepoints, about 64% of the font's mapped
+codepoints. Commercial use of the FSung-derived glyphs requires F.G.
+Wang's permission; see
+link:references/input-fonts/ATTRIBUTIONS.md[ATTRIBUTIONS.md] and the
+License section below.
+
 == Why use essenfont
 
 * *Unicode 17 fallback* — install once, get Unicode 17 rendering everywhere
 * *No more tofu* — rare scripts (Tai Yo, Sidetic, Beria Erfe, Egyptian
   Hieroglyphs Extended-B) render correctly instead of boxes
 * *Vector outlines* — real glyphs, not bitmap placeholders
-* *OFL license* — embed in PDFs, bundle with software, redistribute freely
+* *OFL 1.1 + FSung-NC* — embed in PDFs, bundle with software, and
+  redistribute freely under the OFL; the CJK ideographs come from
+  Full-Sung (FSung) under F.G. Wang's non-commercial grant, so
+  commercial use of those glyphs needs his permission (see
+  link:references/input-fonts/ATTRIBUTIONS.md[ATTRIBUTIONS.md])
 * *OTC distribution* — one `.otc` file with 5 plane subfonts, each
   under the 65,535-glyph TrueType cap. Per-plane TTFs and WOFF2s
   available for clients that don't enumerate OTC faces.
@@ -152,7 +167,7 @@ Per-block coverage falls into three tiers:
 |Tier |Description |~Coverage
 
 |Tier 1
-|Real glyphs sourced from canonical OFL-licensed donor fonts (Noto family, Full-Sung, Lentariso, Kedebideri, UniHieroglyphica, etc.)
+|Real glyphs sourced from 181 OFL-licensed donor fonts (Noto family, Lentariso, Kedebideri, UniHieroglyphica, etc.) plus Full-Sung under a non-commercial grant
 |~99% of assigned codepoints
 
 |Tier 2
@@ -354,7 +369,7 @@ donor-version bump.
 
 |License
 |OFL
-|OFL
+|OFL 1.1 + FSung-NC (CJK glyphs)
 
 |Release artifact
 |Committed TTF in repo
@@ -604,6 +619,14 @@ ships a `license-pack.zip` with:
 
 Downstream users can filter or strip FSung-derived glyphs
 programmatically from these files.
+
+The per-donor attribution record behind this split is
+link:references/input-fonts/ATTRIBUTIONS.md[ATTRIBUTIONS.md], and the
+fontist formula
+(https://github.com/fontist/formulas/pull/321[fontist/formulas#321])
+records the same split as `OFL-1.1-no-RFN AND LicenseRef-FSung-NC`
+and requires the user to accept the license before it installs the
+font.
 
 To request commercial-use permission for FSung-derived glyphs,
 contact F.G. Wang at https://fgwang.blogspot.com/.
