@@ -612,8 +612,8 @@ manifest that drives essenfont's stitch
 uses to read donor fonts + write the output TTF
 
 |link:../../fontist-archive-public[fontist/fontist-archive-public]
-|Public artifact archive — distributes essenfont via
-`panglyph/v{X.Y.Z}/` (TODO.full/09 + TODO.full/16)
+|Public artifact archive — receives essenfont's coverage and weight data
+through the fontist formula
 
 |link:../../fontist.org[fontist/fontist.org]
 |Consumer site — uses essenfont as the last-resort fallback for
@@ -621,7 +621,8 @@ codepoints the user's active font doesn't cover
 
 |link:../../fontist[fontist/fontist]
 |Font discovery layer — resolves donor font labels to file paths
-(used by ucode's `fetch fonts`)
+(used by ucode's `fetch fonts`) and installs essenfont through its
+formula (`fontist install "Essenfont"`)
 
 |link:https://github.com/unicode-org/last-resort-font[unicode-org/last-resort-font]
 |Inspiration — essenfont mirrors the release artifact approach but
