@@ -40,6 +40,8 @@ module ReleasePipeline
     cp_map = build_fonts(out_dir: options[:out_dir], skip: options[:skip_build])
     puts "→ encoding per-plane WOFF + WOFF2"
     Essenfont::Release::WoffEncoder.encode(out_dir: options[:out_dir])
+    puts "→ checking font identity (name tables)"
+    Essenfont::Release::IdentityGate.check!(out_dir: options[:out_dir])
     puts "→ emitting coverage manifest"
     Essenfont::Release::CoverageManifest.emit(out_dir: options[:out_dir])
     puts "→ emitting provenance"
