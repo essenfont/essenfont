@@ -10,7 +10,7 @@ module Essenfont
     class Entry
       attr_reader :label, :family, :file, :sha256, :license, :url, :covers,
                   :codepoint_remap, :font_index, :type, :block, :enabled,
-                  :version, :glyph_scale, :raw
+                  :version, :glyph_scale, :author, :license_text, :raw
 
       def initialize(hash)
         @raw = hash
@@ -23,6 +23,8 @@ module Essenfont
         @license = h[:license] || "OFL-1.1"
         @url = h[:url]
         @covers = h[:covers] || []
+        @author = h[:author]
+        @license_text = h[:license_text]
         @codepoint_remap = h[:codepoint_remap]
         @font_index = h[:font_index] || 0
         @type = (h[:type] || :font).to_sym

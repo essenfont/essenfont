@@ -558,8 +558,9 @@ See link:sources/manifest.yml[sources/manifest.yml] for the full
 registry with sha256 + license per donor.
 
 The full OFL license text is in
-link:../../raw/main/LICENSE[the LICENSE file], and per-donor OFL
-texts are auto-generated as `LICENSE-SOURCES.md` on every release.
+link:../../raw/main/LICENSE[the LICENSE file]; per-donor copyright
+notices and license texts ship in the release's `license-pack.zip`
+(`LICENSE.md` + `LICENSE-SOURCES.md`).
 
 == License
 
@@ -587,11 +588,22 @@ The full Chinese statement from F.G. Wang is recorded under
 "License statement (zh)" in
 link:references/input-fonts/ATTRIBUTIONS.md[ATTRIBUTIONS.md].
 
-To make the per-codepoint licensing machine-checkable, the build
-emits a `LICENSE-SOURCES.md` per release listing every donor's
-covered codepoint ranges and their license. That file ships
-alongside the TTF on GitHub Releases so downstream users can
-filter or strip FSung-derived glyphs programmatically.
+To make the per-codepoint licensing machine-checkable, every release
+ships a `license-pack.zip` with:
+
+* `LICENSE-SOURCES.md` — every donor's license and covered codepoints;
+* `LICENSE.md` — every donor's copyright notice (the donor font's
+  nameID 0, or its ATTRIBUTIONS.md record) together with the full
+  text of its license: the SIL OFL 1.1 for OFL donors, F.G. Wang's
+  statement (the Chinese grant plus the English redistribution note
+  from ATTRIBUTIONS.md) for FSung. A donor whose license text cannot
+  be resolved fails the release — no placeholder is shipped;
+* `license-overview.csv` — one machine-readable row per donor;
+* `fsung-nc-filter.txt` — the codepoints under the FSung-NC
+  restriction, one uppercase hex value per line.
+
+Downstream users can filter or strip FSung-derived glyphs
+programmatically from these files.
 
 To request commercial-use permission for FSung-derived glyphs,
 contact F.G. Wang at https://fgwang.blogspot.com/.
