@@ -42,5 +42,7 @@ group :development do
   gem "nokogiri", "~> 1.16"
   gem "rspec"
   gem "rubocop"
-  gem "rubyzip", "~> 2.3"
+  # lutaml-model 0.8.92+ needs rubyzip 3.7; the release scripts use the
+  # Zip::File API that 2.x and 3.x share.
+  gem "rubyzip", ">= 2.3", "< 4"
 end
