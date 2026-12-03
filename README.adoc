@@ -296,7 +296,9 @@ The `v*` tag push triggers `.github/workflows/release.yml`, which:
 
 1. Builds `Essenfont-Regular.otc` (glyf) + per-plane TTFs + per-plane WOFF2
 2. Optionally builds `Essenfont-CFF2-Regular.otc` (CFF2 variant)
-3. Emits `coverage.json` for the website
+3. Emits `coverage.json` for the website — `total_codepoints` and
+   `coverage_percent` are the union of every OTC face's cmap, and each
+   plane's subfont entry carries its share of that union
 4. Uploads all artifacts to a GitHub Release
 5. The website repo (`essenfont/essenfont.github.io`) polls every 6h
    for new releases and redeploys automatically.
