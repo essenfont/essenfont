@@ -8,59 +8,57 @@ module Essenfont
   module Release
     # CoverageManifest: emits coverage.json for the website.
     #
-    # Reads per-plane TTFs, counts glyphs + codepoints per face,
-    # computes overall coverage percentage against the ucode gem's
-    # assigned-codepoint count.
+    # Every count comes from the built fonts' cmaps. The totals are the
+    # union of every OTC face's Unicode cmap (essenfont/essenfont#64:
+    # summing the per-plane TTFs undercounted, because a plane that
+    # overflows the 65,535-glyph cap is split across several OTC faces
+    # that a single per-plane file cannot carry), and each subfont entry
+    # reports the share of that union in its plane. When no OTC is
+    # present (a per-plane-only build), the per-plane TTFs are read
+    # instead.
     module CoverageManifest
+      OTC_FILE = "Essenfont-Regular.otc"
+
+      # One face of the collection, or one standalone per-plane TTF.
+      Face = Struct.new(:glyph_count, :codepoints, keyword_init: true)
+
       module_function
 
-      # Build the manifest hash from per-plane TTFs in out_dir.
+      # Build the manifest hash from the built fonts in out_dir.
       # @return [Hash]
       def build(out_dir:)
         catalog = Essenfont::UcodeRef.catalog
         assigned_total = Essenfont::UcodeRef.assigned_count
+        otc_path = File.join(out_dir, OTC_FILE)
+        otc_present = File.exist?(otc_path)
 
-        subfonts = []
-        total_cps = 0
+        faces = otc_present ? collection_faces(otc_path) : per_plane_ttf_faces(out_dir)
+        codepoints = faces.each_with_object(Set.new) { |f, union| union.merge(f.codepoints) }
+        cps_by_plane = codepoints.group_by { |cp| plane_number(cp) }
+        faces_by_plane = faces.group_by { |f| plane_number(f.codepoints.first) }
 
-        catalog.all_planes.each do |plane|
+        subfonts = catalog.all_planes.filter_map do |plane|
           next unless plane.short_name && Release::PLANES.include?(plane.short_name.to_sym)
 
-          file = "Essenfont-#{plane.short_name}.ttf"
-          path = File.join(out_dir, file)
-          next unless File.exist?(path)
+          cps = cps_by_plane[plane.number] || []
+          plane_faces = faces_by_plane[plane.number] || []
+          next if cps.empty? && plane_faces.empty?
 
-          face = Fontisan::FontLoader.load(path)
-          glyph_count = face.table("maxp")&.num_glyphs || 0
-          cp_count = (face.table("cmap")&.unicode_mappings || {}).size
-          total_cps += cp_count
-
-          subfonts << {
-            name: plane.short_name.to_s,
-            plane: plane.number,
-            display_name: plane.display_name,
-            range: Release::PLANE_RANGES[plane.short_name.to_sym] ||
-                   "U+#{plane.range.begin.to_s(16).upcase}..U+#{plane.range.end.to_s(16).upcase}",
-            glyph_count: glyph_count,
-            codepoint_count: cp_count,
-            ttf_url: file,
-            woff2_url: file.sub(/\.ttf$/, ".woff2"),
-            woff_url: file.sub(/\.ttf$/, ".woff")
-          }
+          plane_subfont(plane, cps, plane_faces, out_dir)
         end
 
-        otc_path = File.join(out_dir, "Essenfont-Regular.otc")
-        coverage_pct = (total_cps.to_f / assigned_total * 100).round(2)
+        total_cps = codepoints.size
 
         {
           unicode_version: Essenfont::UcodeRef.unicode_version,
           essenfont_version: Essenfont::Otc::Version::STRING,
           released_at: Time.now.utc.iso8601,
-          otc_url: "Essenfont-Regular.otc",
-          otc_size_bytes: File.exist?(otc_path) ? File.size(otc_path) : nil,
+          otc_url: OTC_FILE,
+          otc_size_bytes: otc_present ? File.size(otc_path) : nil,
+          otc_face_count: otc_present ? faces.size : nil,
           total_codepoints: total_cps,
           total_assigned: assigned_total,
-          coverage_percent: coverage_pct,
+          coverage_percent: (total_cps.to_f / assigned_total * 100).round(2),
           subfonts: subfonts
         }
       end
@@ -71,6 +69,67 @@ module Essenfont
         manifest = build(out_dir:)
         File.write(File.join(out_dir, "coverage.json"), JSON.pretty_generate(manifest))
         manifest
+      end
+
+      # @param plane [Ucode::Plane]
+      # @param cps [Array<Integer>] codepoints of the union in this plane
+      # @param plane_faces [Array<Face>] faces serving this plane
+      # @param out_dir [String]
+      # @return [Hash] one `subfonts` entry
+      def plane_subfont(plane, cps, plane_faces, out_dir)
+        file = "Essenfont-#{plane.short_name}.ttf"
+        entry = {
+          name: plane.short_name.to_s,
+          plane: plane.number,
+          display_name: plane.display_name,
+          range: Release::PLANE_RANGES[plane.short_name.to_sym] ||
+                 "U+#{plane.range.begin.to_s(16).upcase}..U+#{plane.range.end.to_s(16).upcase}",
+          face_count: plane_faces.size,
+          glyph_count: plane_faces.sum(&:glyph_count),
+          codepoint_count: cps.size
+        }
+        return entry unless File.exist?(File.join(out_dir, file))
+
+        entry.merge(
+          ttf_url: file,
+          woff2_url: file.sub(/\.ttf$/, ".woff2"),
+          woff_url: file.sub(/\.ttf$/, ".woff")
+        )
+      end
+
+      # Every face of the OTC, read through fontisan.
+      # @param otc_path [String]
+      # @return [Array<Face>]
+      def collection_faces(otc_path)
+        face_count = Fontisan::Collection::Reader.open(otc_path).face_count
+        (0...face_count).map { |i| face_of(Fontisan::FontLoader.load(otc_path, font_index: i)) }
+      end
+
+      # The shipped per-plane TTFs, one Face per file.
+      # @param out_dir [String]
+      # @return [Array<Face>]
+      def per_plane_ttf_faces(out_dir)
+        Release::PLANES.filter_map do |plane|
+          path = File.join(out_dir, "Essenfont-#{plane}.ttf")
+          next unless File.exist?(path)
+
+          face_of(Fontisan::FontLoader.load(path))
+        end
+      end
+
+      # @param font [TrueTypeFont, OpenTypeFont]
+      # @return [Face]
+      def face_of(font)
+        Face.new(
+          glyph_count: font.table("maxp")&.num_glyphs || 0,
+          codepoints: (font.table("cmap")&.unicode_mappings || {}).keys
+        )
+      end
+
+      # @param codepoint [Integer, nil]
+      # @return [Integer, nil] the Unicode plane number
+      def plane_number(codepoint)
+        codepoint && (codepoint >> 16)
       end
     end
   end
