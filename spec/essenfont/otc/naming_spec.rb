@@ -18,4 +18,22 @@ RSpec.describe Essenfont::Otc::Naming do
     expect(described_class.version_major).to eq(major)
     expect(described_class.version_minor).to eq(minor)
   end
+
+  it "formats the name-table version record from major.minor" do
+    expect(described_class.version_record)
+      .to eq("Version #{described_class.version_major}.#{described_class.version_minor}")
+    expect(described_class.version_record).not_to eq("Version 0.0")
+  end
+
+  it "names collection faces essenfont Regular / essenfont-Regular" do
+    expect(described_class.full_name).to eq("essenfont Regular")
+    expect(described_class.postscript_name).to eq("essenfont-Regular")
+  end
+
+  it "names a single-plane export essenfont <Plane> / essenfont-<Plane>" do
+    expect(described_class.full_name("BMP")).to eq("essenfont BMP")
+    expect(described_class.postscript_name("BMP")).to eq("essenfont-BMP")
+    expect(described_class.postscript_name("SIP")).to eq("essenfont-SIP")
+    expect(described_class.postscript_name("SIP")).to match(/\A\S+\z/)
+  end
 end

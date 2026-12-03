@@ -12,6 +12,7 @@ module Essenfont
   # previously each had its own copy of the logic, and they had drifted.
   module Release
     autoload :CoverageManifest, "essenfont/release/coverage_manifest"
+    autoload :IdentityGate,     "essenfont/release/identity_gate"
     autoload :LicensePack,      "essenfont/release/license_pack"
     autoload :ManifestWriter,   "essenfont/release/manifest_writer"
     autoload :NpmPackage,       "essenfont/release/npm_package"

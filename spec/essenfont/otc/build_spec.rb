@@ -94,4 +94,69 @@ RSpec.describe Essenfont::Otc::Build, :integration do
       expect(build.partitioner).to be(custom)
     end
   end
+
+  describe "#write_per_plane_ttfs — per-plane identity (essenfont/essenfont#63)" do
+    before do
+      skip "donor fonts missing" unless File.exist?(multani_path) && File.exist?(adlam_path)
+    end
+
+    # nameID → string for one face, read back through fontisan.
+    def name_records(path, face_index = 0)
+      name = Fontisan::FontLoader.load(path, font_index: face_index,
+                                             mode: Fontisan::LoadingModes::METADATA).table("name")
+      [0, 1, 2, 4, 5, 6].to_h { |id| [id, name.english_name(id)] }
+    end
+
+    it "names each per-plane TTF essenfont <Plane> / essenfont-<Plane> at the project version" do
+      Dir.mktmpdir("per-plane-spec-") do |dir|
+        build = described_class.new(cp_map: cp_map, donors: donors)
+        results = build.write_per_plane_ttfs(out_dir: dir)
+        expect(results.map { |r| r[:name] }).to eq(%w[BMP SMP])
+
+        bmp = name_records(File.join(dir, "Essenfont-BMP.ttf"))
+        expect(bmp[0]).to eq(Essenfont::Otc::Naming::COPYRIGHT)
+        expect(bmp[1]).to eq("essenfont")
+        expect(bmp[2]).to eq("Regular")
+        expect(bmp[4]).to eq("essenfont BMP")
+        expect(bmp[5]).to eq(Essenfont::Otc::Naming.version_record)
+        expect(bmp[6]).to eq("essenfont-BMP")
+
+        smp = name_records(File.join(dir, "Essenfont-SMP.ttf"))
+        expect(smp[1]).to eq("essenfont")
+        expect(smp[4]).to eq("essenfont SMP")
+        expect(smp[5]).to eq(Essenfont::Otc::Naming.version_record)
+        expect(smp[6]).to eq("essenfont-SMP")
+      end
+    end
+
+    it "matches the OTC faces' family, subfamily, copyright and version" do
+      Dir.mktmpdir("per-plane-otc-spec-") do |dir|
+        build = described_class.new(cp_map: cp_map, donors: donors)
+        otc_path = File.join(dir, "Essenfont-Regular.otc")
+        build.call(output_path: otc_path)
+        build.write_per_plane_ttfs(out_dir: dir)
+
+        otc_face = name_records(otc_path)
+        plane_face = name_records(File.join(dir, "Essenfont-BMP.ttf"))
+        [0, 1, 2, 5].each { |id| expect(plane_face[id]).to eq(otc_face[id]) }
+        expect(otc_face[4]).to eq("essenfont Regular")
+      end
+    end
+
+    it "carries the names into the WOFF and WOFF2 encoded from the TTF" do
+      Dir.mktmpdir("per-plane-woff-spec-") do |dir|
+        described_class.new(cp_map: cp_map, donors: donors).write_per_plane_ttfs(out_dir: dir)
+        cache = Essenfont::BuildCache.new(cache_dir: File.join(dir, "cache"))
+        Essenfont::Release::WoffEncoder.encode(out_dir: dir, cache: cache)
+
+        %w[Essenfont-BMP.woff Essenfont-BMP.woff2].each do |file|
+          records = name_records(File.join(dir, file))
+          expect(records[1]).to eq("essenfont")
+          expect(records[4]).to eq("essenfont BMP")
+          expect(records[5]).to eq(Essenfont::Otc::Naming.version_record)
+          expect(records[6]).to eq("essenfont-BMP")
+        end
+      end
+    end
+  end
 end
