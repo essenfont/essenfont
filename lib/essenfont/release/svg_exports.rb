@@ -71,7 +71,7 @@ module Essenfont
                    ))
 
         require "zip"
-        Zip::File.open("#{out_dir}.zip", Zip::File::CREATE) do |zip|
+        Zip::File.open("#{out_dir}.zip", create: true) do |zip|
           Dir.children(out_dir).each { |f| zip.add(f, File.join(out_dir, f)) }
         end
 
