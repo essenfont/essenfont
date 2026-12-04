@@ -31,5 +31,27 @@ module Essenfont
       TIP: "U+30000-3FFFF",
       SSP: "U+E0000-EFFFF"
     }.freeze
+
+    # Per-plane asset file stem: "<Plane>" for a plane that is one face
+    # of the OTC, "<Plane>-<n>" for the n-th face of a plane that the
+    # 65,535-glyph cap splits across several faces (essenfont/essenfont#72).
+    PER_PLANE_STEM = /\A(#{PLANES.join('|')})(?:-(\d+))?\z/
+
+    class << self
+      # @param file_name [String] e.g. "Essenfont-SIP-2.woff2"
+      # @return [String, nil] the stem, "SIP-2", when the file is a
+      #   per-plane asset; nil otherwise
+      def per_plane_stem(file_name)
+        stem = File.basename(file_name.to_s, ".*").sub(/\AEssenfont-/, "")
+        stem.match?(PER_PLANE_STEM) ? stem : nil
+      end
+
+      # @param file_name [String]
+      # @return [String, nil] the plane short name of a per-plane asset
+      def per_plane_of(file_name)
+        stem = per_plane_stem(file_name)
+        stem&.split("-", 2)&.first
+      end
+    end
   end
 end

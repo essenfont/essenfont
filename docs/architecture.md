@@ -141,7 +141,9 @@ manifest.yml
 ### Essenfont::Otc::Build
 - Orchestrates: partition → add sources → stitch → write → MetricsPass
 - `call(output_path:)` → Result with output_path, bytes, subfonts (collection path)
-- `write_per_plane_ttfs(out_dir:)` → Array of {name:, path:, bytes:} (per-plane TTFs)
+- `write_per_plane_ttfs(out_dir:)` → Array of {name:, plane:, face:, face_count:, path:, bytes:}
+  — one TTF per OTC face: `Essenfont-<Plane>.ttf`, or `Essenfont-<Plane>-<n>.ttf` for the
+  n-th face of a plane split across several faces
 - `call_single_face(output_path:, format:)` → path (legacy BMP-only TTF/OTF)
 - All three use `donor.outline_source` (ufo || font) — no caller can mistype the fallback
 

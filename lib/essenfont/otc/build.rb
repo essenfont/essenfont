@@ -52,14 +52,18 @@ module Essenfont
         )
       end
 
-      # Write per-plane TTFs (one file per Unicode plane). Returns an
-      # Array of {name:, path:, bytes:} records. Used by scripts/build.rb
-      # (--format=ttf-per-plane) and scripts/release.rb.
+      # Write one TTF per face of the collection, in the OTC's face
+      # order, for legacy clients that cannot enumerate OTC faces
+      # (file naming: PerPlaneExport). Returns an Array of
+      # {name:, plane:, face:, face_count:, path:, bytes:} records. Used
+      # by scripts/build.rb (--format=ttf-per-plane) and
+      # scripts/release.rb.
       #
       # Each file is a standalone font, so it carries its own `name`
-      # table: family `essenfont`, full name `essenfont <Plane>` and
-      # PostScript name `essenfont-<Plane>` (per-subfont identity in
-      # TODO.otc-essenfont/01-otc-format-spec.md). Without set_info the
+      # table: family `essenfont`, full name `essenfont <Plane>` (or
+      # `essenfont <Plane> <n>`) and PostScript name `essenfont-<Plane>`
+      # (or `essenfont-<Plane>-<n>`), per the per-subfont identity in
+      # TODO.otc-essenfont/01-otc-format-spec.md. Without set_info the
       # compiler falls back to its "Untitled" / "Version 0.0" defaults.
       def write_per_plane_ttfs(out_dir:)
         blueprint = partitioner.call(cp_map.donor_labels)
@@ -69,15 +73,17 @@ module Essenfont
         end
         blueprint.apply_to(stitcher)
 
-        catalog = Essenfont::UcodeRef.catalog
-        blueprint.names.map do |name|
-          plane_num = name.to_s.sub("plane_", "").to_i
-          plane = catalog.find_plane(plane_num)
-          face_name = plane&.short_name&.to_s || name.to_s
-          path = File.join(out_dir, "Essenfont-#{face_name}.ttf")
-          stitcher.set_info(per_plane_info_values(face_name))
-          stitcher.write_to(path, format: :ttf, subfont: name)
-          { name: face_name, path: path, bytes: File.size(path) }
+        PerPlaneExport.faces(blueprint, out_dir).map do |face|
+          stitcher.set_info(per_plane_info_values(face.plane, face.face))
+          stitcher.write_to(face.path, format: :ttf, subfont: face.subfont)
+          {
+            name: face.stem,
+            plane: face.plane,
+            face: face.face,
+            face_count: face.face_count,
+            path: face.path,
+            bytes: File.size(face.path)
+          }
         end
       end
 
@@ -127,11 +133,12 @@ module Essenfont
       end
 
       # UFO fontinfo for one per-plane TTF: the collection's identity
-      # plus a full name / PostScript name that carries the plane.
-      def per_plane_info_values(face_name)
+      # plus a full name / PostScript name that carries the plane and,
+      # for a split plane, the face number.
+      def per_plane_info_values(plane, face)
         base_info_values.merge(
-          postscript_full_name: Naming.full_name(face_name),
-          postscript_font_name: Naming.postscript_name(face_name)
+          postscript_full_name: Naming.full_name(plane, face),
+          postscript_font_name: Naming.postscript_name(plane, face)
         )
       end
     end

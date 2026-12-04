@@ -148,12 +148,12 @@ ruby scripts/build.rb
 
 # Alternative formats
 ruby scripts/build.rb --format=otc-cff2    # CFF2 outlines — OTC container, ~35% smaller
-ruby scripts/build.rb --format=ttf-per-plane  # per-plane TTFs for legacy clients
+ruby scripts/build.rb --format=ttf-per-plane  # one TTF per OTC face: Essenfont-<Plane>[-<n>].ttf
 ruby scripts/build.rb --format=ttf         # legacy single BMP-only TTF
 
 # Encode per-plane WOFF/WOFF2 for web embedding (fontisan convert --to woff,woff2)
-for plane in BMP SMP SIP TIP SSP; do
-  fontisan convert Essenfont-${plane}.ttf --to woff,woff2 --output Essenfont-${plane}
+for ttf in Essenfont-*.ttf; do
+  fontisan convert "${ttf}" --to woff,woff2 --output "${ttf%.ttf}"
 done
 
 # Emit coverage manifest for the website (uses Ucode::Unicode)

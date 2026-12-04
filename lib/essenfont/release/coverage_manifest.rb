@@ -11,11 +11,12 @@ module Essenfont
     # Every count comes from the built fonts' cmaps. The totals are the
     # union of every OTC face's Unicode cmap (essenfont/essenfont#64:
     # summing the per-plane TTFs undercounted, because a plane that
-    # overflows the 65,535-glyph cap is split across several OTC faces
-    # that a single per-plane file cannot carry), and each subfont entry
-    # reports the share of that union in its plane. When no OTC is
-    # present (a per-plane-only build), the per-plane TTFs are read
-    # instead.
+    # overflows the 65,535-glyph cap is split across several OTC faces),
+    # and each subfont entry reports the share of that union in its
+    # plane. Per-plane assets ship one file per OTC face
+    # (essenfont/essenfont#72), so a subfont entry lists every shipped
+    # file of its plane with its own URLs. When no OTC is present (a
+    # per-plane-only build), the per-plane TTFs are read instead.
     module CoverageManifest
       OTC_FILE = "Essenfont-Regular.otc"
 
@@ -36,15 +37,17 @@ module Essenfont
         codepoints = faces.each_with_object(Set.new) { |f, union| union.merge(f.codepoints) }
         cps_by_plane = codepoints.group_by { |cp| plane_number(cp) }
         faces_by_plane = faces.group_by { |f| plane_number(f.codepoints.first) }
+        files_by_plane = per_plane_files(out_dir).group_by { |file| file[:plane] }
 
         subfonts = catalog.all_planes.filter_map do |plane|
           next unless plane.short_name && Release::PLANES.include?(plane.short_name.to_sym)
 
           cps = cps_by_plane[plane.number] || []
           plane_faces = faces_by_plane[plane.number] || []
-          next if cps.empty? && plane_faces.empty?
+          plane_files = files_by_plane[plane.short_name.to_s] || []
+          next if cps.empty? && plane_faces.empty? && plane_files.empty?
 
-          plane_subfont(plane, cps, plane_faces, out_dir)
+          plane_subfont(plane, cps, plane_faces, plane_files)
         end
 
         total_cps = codepoints.size
@@ -74,10 +77,9 @@ module Essenfont
       # @param plane [Ucode::Plane]
       # @param cps [Array<Integer>] codepoints of the union in this plane
       # @param plane_faces [Array<Face>] faces serving this plane
-      # @param out_dir [String]
+      # @param plane_files [Array<Hash>] shipped per-plane files of this plane
       # @return [Hash] one `subfonts` entry
-      def plane_subfont(plane, cps, plane_faces, out_dir)
-        file = "Essenfont-#{plane.short_name}.ttf"
+      def plane_subfont(plane, cps, plane_faces, plane_files)
         entry = {
           name: plane.short_name.to_s,
           plane: plane.number,
@@ -86,15 +88,31 @@ module Essenfont
                  "U+#{plane.range.begin.to_s(16).upcase}..U+#{plane.range.end.to_s(16).upcase}",
           face_count: plane_faces.size,
           glyph_count: plane_faces.sum(&:glyph_count),
-          codepoint_count: cps.size
+          codepoint_count: cps.size,
+          files: plane_files
         }
-        return entry unless File.exist?(File.join(out_dir, file))
+        return entry unless plane_files.size == 1
 
-        entry.merge(
-          ttf_url: file,
-          woff2_url: file.sub(/\.ttf$/, ".woff2"),
-          woff_url: file.sub(/\.ttf$/, ".woff")
-        )
+        # A plane shipped as one file keeps its URLs at the top level.
+        urls = plane_files.first.slice(:ttf_url, :woff_url, :woff2_url)
+        entry.merge(urls)
+      end
+
+      # The shipped per-plane files, one record per TTF, in stem order:
+      # {plane:, name:, ttf_url:, woff_url:, woff2_url:} — the woff /
+      # woff2 URLs appear only when that file is shipped too.
+      # @param out_dir [String]
+      # @return [Array<Hash>]
+      def per_plane_files(out_dir)
+        WoffEncoder.per_plane_ttfs(out_dir).map do |ttf|
+          stem = Release.per_plane_stem(ttf)
+          file = { plane: Release.per_plane_of(stem), name: stem.to_s, ttf_url: File.basename(ttf) }
+          %i[woff woff2].each do |format|
+            name = "Essenfont-#{stem}.#{format}"
+            file[:"#{format}_url"] = name if File.exist?(File.join(out_dir, name))
+          end
+          file
+        end
       end
 
       # Every face of the OTC, read through fontisan.
@@ -109,12 +127,7 @@ module Essenfont
       # @param out_dir [String]
       # @return [Array<Face>]
       def per_plane_ttf_faces(out_dir)
-        Release::PLANES.filter_map do |plane|
-          path = File.join(out_dir, "Essenfont-#{plane}.ttf")
-          next unless File.exist?(path)
-
-          face_of(Fontisan::FontLoader.load(path))
-        end
+        WoffEncoder.per_plane_ttfs(out_dir).map { |path| face_of(Fontisan::FontLoader.load(path)) }
       end
 
       # @param font [TrueTypeFont, OpenTypeFont]

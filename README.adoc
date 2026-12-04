@@ -77,12 +77,15 @@ link:../../releases/latest[GitHub Releases page]:
 |OpenType Collection, CFF2 outlines, 5 plane subfonts (~35% smaller)
 |Modern desktop install — same coverage, smaller file
 
-|`Essenfont-{BMP,SMP,SIP,TIP,SSP}.ttf`
-|Per-plane TTFs (5 files)
+|`Essenfont-{BMP,SMP,SIP,TIP,SSP}.ttf` and `Essenfont-<Plane>-<n>.ttf`
+|Per-plane TTFs — one file per OTC face. A plane that is a single face
+ships as `Essenfont-<Plane>.ttf`; a plane that the 65,535-glyph cap
+splits across k faces (SIP spans six) ships as `Essenfont-<Plane>-1.ttf`
+… `Essenfont-<Plane>-k.ttf`
 |Legacy clients that don't enumerate OTC faces
 
-|`Essenfont-{BMP,SMP,SIP,TIP,SSP}.woff2`
-|Per-plane WOFF2s (5 files)
+|`Essenfont-<Plane>[-<n>].woff2` and `.woff`
+|Per-plane WOFF2/WOFF, encoded from each per-plane TTF under the same stem
 |`@font-face` web embed with `unicode-range`
 |===
 
@@ -112,7 +115,11 @@ For full-plane coverage via `@font-face`:
   unicode-range: U+0000-FFFF;
 }
 /* repeat for SMP (U+10000-1FFFF), SIP (U+20000-2FFFF),
-   TIP (U+30000-3FFFF), SSP (U+E0000-EFFFF) */
+   TIP (U+30000-3FFFF), SSP (U+E0000-EFFFF).
+   A plane the 65,535-glyph cap splits across several faces ships one
+   WOFF2 per face — Essenfont-SIP-1.woff2 … Essenfont-SIP-6.woff2 —
+   so declare one @font-face per file, with the unicode-range of the
+   codepoints that file covers. */
 
 body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif, 'essenfont';
@@ -255,10 +262,10 @@ ruby scripts/build.rb --format=otc-cff2
 # Per-plane TTFs (for legacy clients + WOFF2 encoding)
 ruby scripts/build.rb --format=ttf-per-plane
 
-# Encode per-plane WOFF/WOFF2 from the per-plane TTFs
+# Encode per-plane WOFF/WOFF2 from the per-plane TTFs, one per face
 # (fontisan convert --to woff,woff2 does both in one call now)
-for plane in BMP SMP SIP TIP SSP; do
-  fontisan convert Essenfont-${plane}.ttf --to woff,woff2 --output Essenfont-${plane}
+for ttf in Essenfont-*.ttf; do
+  fontisan convert "${ttf}" --to woff,woff2 --output "${ttf%.ttf}"
 done
 
 # Verify the output

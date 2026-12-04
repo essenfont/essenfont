@@ -36,4 +36,12 @@ RSpec.describe Essenfont::Otc::Naming do
     expect(described_class.postscript_name("SIP")).to eq("essenfont-SIP")
     expect(described_class.postscript_name("SIP")).to match(/\A\S+\z/)
   end
+
+  it "names one face of a split plane essenfont <Plane> <n> / essenfont-<Plane>-<n>" do
+    expect(described_class.face_stem("SIP")).to eq("SIP")
+    expect(described_class.face_stem("SIP", 2)).to eq("SIP-2")
+    expect(described_class.full_name("SIP", 2)).to eq("essenfont SIP 2")
+    expect(described_class.postscript_name("SIP", 2)).to eq("essenfont-SIP-2")
+    expect(described_class.postscript_name("SIP", 2)).to match(/\A\S+\z/)
+  end
 end

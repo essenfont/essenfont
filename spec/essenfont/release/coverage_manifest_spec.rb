@@ -67,16 +67,16 @@ RSpec.describe Essenfont::Release::CoverageManifest do
       end
     end
 
-    it "counts codepoints of faces a per-plane file does not carry (essenfont/essenfont#64)" do
+    it "counts every face of a split plane, which ships one file per face (#64, #72)" do
       Dir.mktmpdir("coverage-split-spec-") do |dir|
         build_release_set(dir, partitioner: small_cap_partitioner)
         otc_path = File.join(dir, "Essenfont-Regular.otc")
-        otc_union = Fontisan::Collection::Reader.open(otc_path).cmap_union
-        per_plane_union = Dir.glob(File.join(dir, "Essenfont-*.ttf"))
-                             .flat_map { |p| Fontisan::FontLoader.load(p).table("cmap").unicode_mappings.keys }
-                             .uniq
-        # Premise of the issue: the per-plane files carry less than the OTC.
-        expect(per_plane_union.size).to be < otc_union.size
+        reader = Fontisan::Collection::Reader.open(otc_path)
+        otc_union = reader.cmap_union
+        per_plane_union = Essenfont::Release::WoffEncoder.per_plane_ttfs(dir)
+                                                         .flat_map { |p| Fontisan::FontLoader.load(p).table("cmap").unicode_mappings.keys }
+        # With one file per face the per-plane files carry the whole OTC.
+        expect(per_plane_union.size).to eq(otc_union.size)
 
         manifest = described_class.build(out_dir: dir)
 
@@ -86,9 +86,45 @@ RSpec.describe Essenfont::Release::CoverageManifest do
       end
     end
 
+    it "lists every file of a split plane with its own URLs" do
+      Dir.mktmpdir("coverage-split-files-spec-") do |dir|
+        build_release_set(dir, partitioner: small_cap_partitioner)
+        Essenfont::Release::WoffEncoder.encode(
+          out_dir: dir, cache: Essenfont::BuildCache.new(cache_dir: File.join(dir, "cache"))
+        )
+        reader = Fontisan::Collection::Reader.open(File.join(dir, "Essenfont-Regular.otc"))
+        faces_per_plane = reader.each_face.map { |f| f.table("cmap").unicode_mappings.keys.first >> 16 }
+                                .tally
+
+        manifest = described_class.build(out_dir: dir)
+
+        manifest[:subfonts].each do |subfont|
+          files = subfont[:files]
+          expect(files.size).to eq(faces_per_plane[subfont[:plane]])
+          expect(subfont[:face_count]).to eq(files.size)
+          expect(files.map { |f| f[:name] }).to eq(files.map { |f| f[:name] }.sort)
+          files.each do |file|
+            expect(file[:plane]).to eq(subfont[:name])
+            expect(file).to include(ttf_url: "Essenfont-#{file[:name]}.ttf",
+                                    woff_url: "Essenfont-#{file[:name]}.woff",
+                                    woff2_url: "Essenfont-#{file[:name]}.woff2")
+          end
+        end
+
+        split = manifest[:subfonts].find { |s| s[:face_count] > 1 }
+        expect(split[:files].map { |f| f[:name] }).to eq(
+          (1..split[:face_count]).map { |n| "#{split[:name]}-#{n}" }
+        )
+        expect(split).not_to include(:ttf_url, :woff_url, :woff2_url)
+      end
+    end
+
     it "describes each plane's subfonts and keeps the shipped per-plane file references" do
       Dir.mktmpdir("coverage-planes-spec-") do |dir|
         build_release_set(dir)
+        Essenfont::Release::WoffEncoder.encode(
+          out_dir: dir, cache: Essenfont::BuildCache.new(cache_dir: File.join(dir, "cache"))
+        )
         otc_path = File.join(dir, "Essenfont-Regular.otc")
         reader = Fontisan::Collection::Reader.open(otc_path)
         per_face = reader.each_face.map { |f| f.table("cmap").unicode_mappings.keys }
@@ -104,8 +140,22 @@ RSpec.describe Essenfont::Release::CoverageManifest do
         expect(bmp[:face_count]).to eq(1)
         expect(bmp).to include(ttf_url: "Essenfont-BMP.ttf", woff_url: "Essenfont-BMP.woff",
                                woff2_url: "Essenfont-BMP.woff2")
+        expect(bmp[:files]).to eq([{ plane: "BMP", name: "BMP", ttf_url: "Essenfont-BMP.ttf",
+                                     woff_url: "Essenfont-BMP.woff", woff2_url: "Essenfont-BMP.woff2" }])
         expect(smp[:codepoint_count]).to eq(per_face[1].size)
         expect(smp[:ttf_url]).to eq("Essenfont-SMP.ttf")
+      end
+    end
+
+    it "references a WOFF/WOFF2 URL only when that file is shipped" do
+      Dir.mktmpdir("coverage-ttf-only-spec-") do |dir|
+        build_release_set(dir)
+
+        bmp = described_class.build(out_dir: dir)[:subfonts].first
+
+        expect(bmp).to include(ttf_url: "Essenfont-BMP.ttf")
+        expect(bmp).not_to include(:woff_url, :woff2_url)
+        expect(bmp[:files]).to eq([{ plane: "BMP", name: "BMP", ttf_url: "Essenfont-BMP.ttf" }])
       end
     end
 
@@ -117,7 +167,10 @@ RSpec.describe Essenfont::Release::CoverageManifest do
         manifest = described_class.build(out_dir: dir)
 
         expect(manifest[:subfonts].map { |s| s[:name] }).to eq(%w[BMP SMP])
-        manifest[:subfonts].each { |s| expect(s).not_to include(:ttf_url, :woff_url, :woff2_url) }
+        manifest[:subfonts].each do |s|
+          expect(s).not_to include(:ttf_url, :woff_url, :woff2_url)
+          expect(s[:files]).to be_empty
+        end
       end
     end
   end
