@@ -143,6 +143,24 @@ Each subfont gets unique identifying fields in its `name` table:
 
 `<Plane>` ∈ {`BMP`, `SMP`, `SIP`, `TIP`, `SSP`}.
 
+The per-plane files shipped for legacy clients carry the same
+identity, one file per OTC face (#72). A plane that is a single face
+ships as `Essenfont-<Plane>.ttf` with the names above. A plane that
+the 65,535-glyph cap splits across k faces ships as
+`Essenfont-<Plane>-1.ttf` … `Essenfont-<Plane>-k.ttf`, in the OTC's
+face order, and the n-th face carries the face number in its names:
+
+| nameID         | Field              | Value                              |
+|----------------|--------------------|------------------------------------|
+| 4              | Full name          | `essenfont <Plane> <n>`            |
+| 6              | PostScript name    | `essenfont-<Plane>-<n>`            |
+
+The per-plane WOFF and WOFF2 assets are encoded from exactly these
+files under the same stem, and `coverage.json` lists every file of a
+plane with its own URLs. The release refuses to ship when the union of
+a plane's per-plane files does not equal that plane's codepoints in
+the OTC.
+
 ## Sanity checks
 
 After writing, the build runs:

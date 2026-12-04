@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "fileutils"
 require "tmpdir"
 
 RSpec.describe Essenfont::Release::IdentityGate do
@@ -121,6 +122,76 @@ RSpec.describe Essenfont::Release::IdentityGate do
     it "passes silently when the directory holds no font files" do
       Dir.mktmpdir("identity-empty-") do |dir|
         expect { described_class.check!(out_dir: dir) }.not_to raise_error
+      end
+    end
+  end
+
+  describe ".check per-plane completeness (essenfont/essenfont#72)" do
+    # A 20-codepoint cap splits both smoke planes across several faces.
+    let(:small_cap_partitioner) do
+      Class.new(Fontisan::Stitcher::PartitionStrategy::ByPlane) do
+        def call(cp_map, cap: 20) = super
+      end.new
+    end
+    # CFF2 OTC as scripts/release.rb builds it; the per-plane files are
+    # always TTFs.
+    let(:build) do
+      Essenfont::Otc::Build.new(cp_map: cp_map, donors: donors,
+                                subfont_format: :otf2, partitioner: small_cap_partitioner)
+    end
+
+    def build_split_release_set(dir)
+      build.call(output_path: File.join(dir, "Essenfont-Regular.otc"))
+      records = build.write_per_plane_ttfs(out_dir: dir)
+      Essenfont::Release::WoffEncoder.encode(
+        out_dir: dir, cache: Essenfont::BuildCache.new(cache_dir: File.join(dir, "cache"))
+      )
+      records
+    end
+
+    it "passes when the files of every plane carry that plane's codepoints" do
+      Dir.mktmpdir("identity-complete-") do |dir|
+        records = build_split_release_set(dir)
+        expect(records.size).to be > 2
+
+        expect(described_class.completeness_failures(dir)).to be_empty
+        expect { described_class.check!(out_dir: dir) }.not_to raise_error
+      end
+    end
+
+    it "fails when one face file of a split plane is missing" do
+      Dir.mktmpdir("identity-face-missing-") do |dir|
+        records = build_split_release_set(dir)
+        dropped = records.find { |r| r[:plane] == "SMP" && r[:face] == 1 }
+        FileUtils.rm(dropped[:path])
+
+        messages = described_class.completeness_failures(dir).map(&:message)
+        expect(messages.size).to eq(1)
+        expect(messages.first)
+          .to match(/\AEssenfont-Regular\.otc plane SMP maps \d+ codepoints but its per-plane files map \d+ \(\d+ missing, 0 unexpected\)\z/)
+        expect { described_class.check!(out_dir: dir) }
+          .to raise_error(Essenfont::Release::IdentityError, /plane SMP maps \d+ codepoints/)
+      end
+    end
+
+    it "fails when a plane ships no file at all" do
+      Dir.mktmpdir("identity-plane-missing-") do |dir|
+        records = build_split_release_set(dir)
+        records.select { |r| r[:plane] == "BMP" }.each { |r| FileUtils.rm(r[:path]) }
+
+        messages = described_class.completeness_failures(dir).map(&:message)
+        expect(messages.size).to eq(1)
+        expect(messages.first)
+          .to match(/\AEssenfont-Regular\.otc plane BMP maps \d+ codepoints but its per-plane files map 0 \(\d+ missing, 0 unexpected\)\z/)
+      end
+    end
+
+    it "is skipped when the release holds no OTC" do
+      Dir.mktmpdir("identity-no-otc-") do |dir|
+        build.write_per_plane_ttfs(out_dir: dir)
+        Dir.glob(File.join(dir, "Essenfont-SMP-*.ttf")).each { |p| FileUtils.rm(p) }
+
+        expect(described_class.completeness_failures(dir)).to be_empty
       end
     end
   end
