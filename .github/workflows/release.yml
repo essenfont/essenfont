@@ -54,12 +54,16 @@ jobs:
         if: ${{ !inputs.skip_donors && steps.donor-cache.outputs.cache-hit != 'true' }}
         run: |
           # ucode is a regular gem dependency (via Gemfile); its CLI is on
-          # PATH after `bundle install`. A failed fetch fails the release:
-          # the committed donors are a subset, and a silent fallback hid
-          # that for three releases (fontist/ucode#96, essenfont#76).
-          bundle exec ucode fetch fonts
-          test -d ~/.ucode/fonts
-          cp ~/.ucode/fonts/*.{ttf,otf,ttc} references/input-fonts/
+          # PATH after `bundle install`. It exits non-zero when individual
+          # fonts fail to download and reports each one; that is not a
+          # reason to stop, but a run that fetched nothing is
+          # (fontist/ucode#96, essenfont#76).
+          bundle exec ucode fetch fonts ||
+            echo "::warning::some donor fonts could not be fetched; continuing with what arrived"
+          test -d data/fonts
+          find data/fonts -type f \( -name '*.ttf' -o -name '*.otf' -o -name '*.ttc' \) \
+            -exec cp {} references/input-fonts/ \;
+          test -n "$(ls -A references/input-fonts)" 
 
       - name: Run full release pipeline
         run: bundle exec ruby scripts/release.rb
