@@ -1,12 +1,13 @@
 # frozen_string_literal: true
 
+require "set"
 require "fontisan"
 
 module Essenfont
   module Release
     # Raised by {IdentityGate.check!} when a shipped font file carries an
-    # un-set or unexpected `name` table, or when the per-plane files do
-    # not carry every codepoint of their plane.
+    # un-set or unexpected `name` table, or when a face of the OTC is
+    # not carried by a per-plane file.
     class IdentityError < StandardError; end
 
     # IdentityGate: release-time sanity checks on the shipped fonts.
@@ -24,10 +25,11 @@ module Essenfont
     #    and WOFF2 are decoded and checked like any other face.
     #
     # 2. Per-plane completeness (essenfont/essenfont#72: a split plane
-    #    used to ship as one file holding only its last face). For every
-    #    plane the OTC serves, the union of the shipped per-plane TTFs'
-    #    cmaps must equal that plane's codepoints in the OTC. The WOFF
-    #    and WOFF2 assets are encoded from exactly those TTFs.
+    #    used to ship as one file holding only its last face). Every
+    #    face of the OTC must be carried, cmap for cmap, by one shipped
+    #    per-plane TTF, and every shipped TTF must be one of the OTC's
+    #    faces. The WOFF and WOFF2 assets are encoded from exactly
+    #    those TTFs.
     module IdentityGate
       Failure = Struct.new(:path, :face_index, :description, keyword_init: true) do
         def message
@@ -119,55 +121,69 @@ module Essenfont
         (0...face_count).flat_map { |i| face_failures(path, i) }
       end
 
-      # For every plane the OTC serves, the union of the shipped
-      # per-plane TTFs' cmaps must equal the plane's codepoints in the
-      # OTC. Skipped when the release holds no OTC (a per-plane-only
-      # build has nothing to compare against).
+      # For every face of the OTC there must be exactly one shipped
+      # per-plane TTF whose cmap equals that face's cmap, and every
+      # shipped TTF must be one of the OTC's faces.
+      #
+      # Faces are matched by their codepoints, not by name or position:
+      # every face also carries the base repertoire (a few hundred BMP
+      # and SMP marks, the tag and the variation-selector planes) on top
+      # of its own plane, so neither a face's first codepoint nor the
+      # order of the planes (plane 3 precedes plane 1 in the collection)
+      # tells which plane a face serves. The WOFF and WOFF2 assets are
+      # encoded from exactly these TTFs.
+      #
+      # Skipped when the release holds no OTC (a per-plane-only build
+      # has nothing to compare against).
       # @param out_dir [String]
       # @return [Array<Failure>]
       def completeness_failures(out_dir)
         otc_path = File.join(out_dir, CoverageManifest::OTC_FILE)
         return [] unless File.exist?(otc_path)
 
-        expected = otc_plane_codepoints(otc_path)
+        faces = otc_face_codepoints(otc_path)
+        return [] if faces.empty?
+
         shipped = per_plane_file_codepoints(out_dir)
+        base = faces.reduce(:&)                 # the repertoire every face carries
+        served = faces.map { |cps| cps - base } # the codepoints of the face's own plane
 
-        expected.filter_map do |number, codepoints|
-          got = shipped[number] || Set.new
-          next if got == codepoints
+        faces.each_with_index.filter_map do |codepoints, index|
+          next if shipped.any? { |_, cps| cps == codepoints }
 
+          plane = served[index].empty? ? nil : plane_name(served[index].first >> 16)
           Failure.new(
             path: otc_path,
-            description: "plane #{plane_name(number)} maps #{codepoints.size} codepoints " \
-                         "but its per-plane files map #{got.size} " \
-                         "(#{(codepoints - got).size} missing, #{(got - codepoints).size} unexpected)"
+            description: "face #{index}#{plane ? " (plane #{plane})" : ''}, " \
+                         "#{codepoints.size} codepoints, is carried by no per-plane file"
           )
+        end + shipped.filter_map do |path, codepoints|
+          next if faces.any? { |cps| cps == codepoints }
+
+          Failure.new(path: path,
+                      description: "maps #{codepoints.size} codepoints matching no face of the OTC")
         end
       end
 
       # @param otc_path [String]
-      # @return [Hash{Integer => Set<Integer>}] plane number → codepoints
-      #   mapped by the OTC's faces of that plane
-      def otc_plane_codepoints(otc_path)
+      # @return [Array<Set<Integer>>] one set of codepoints per OTC face,
+      #   in face order
+      def otc_face_codepoints(otc_path)
         face_count = Fontisan::Collection::Reader.open(otc_path).face_count
-        (0...face_count).each_with_object(Hash.new { |h, k| h[k] = Set.new }) do |index, planes|
+        (0...face_count).map do |index|
           cps = Fontisan::FontLoader.load(otc_path, font_index: index)
-                                    .table("cmap")&.unicode_mappings&.keys || []
-          planes[cps.first >> 16].merge(cps) unless cps.empty?
+                           .table("cmap")&.unicode_mappings&.keys
+          Set.new(cps)
         end
       end
 
       # @param out_dir [String]
-      # @return [Hash{Integer => Set<Integer>}] plane number → codepoints
-      #   mapped by the shipped per-plane TTFs of that plane
+      # @return [Array<Array(String, Set<Integer>)>] the shipped per-plane
+      #   TTFs with the codepoints each maps
       def per_plane_file_codepoints(out_dir)
-        numbers = plane_numbers_by_name
-        WoffEncoder.per_plane_ttfs(out_dir).each_with_object(Hash.new { |h, k| h[k] = Set.new }) do |path, planes|
-          number = numbers[Release.per_plane_of(path)]
-          next unless number
-
-          cps = Fontisan::FontLoader.load(path).table("cmap")&.unicode_mappings&.keys || []
-          planes[number].merge(cps)
+        WoffEncoder.per_plane_ttfs(out_dir).map do |path|
+          cps = Fontisan::FontLoader.load(path).table("cmap")&.unicode_mappings&.keys
+          [path, Set.new(cps)]
         end
       end
 
@@ -180,13 +196,6 @@ module Essenfont
       # nameID → the value every shipped face must carry.
       def expected_records
         { 1 => Essenfont::Otc::Naming.family, 5 => Essenfont::Otc::Naming.version_record }
-      end
-
-      # @return [Hash{String => Integer}] plane short name → plane number
-      def plane_numbers_by_name
-        Essenfont::UcodeRef.catalog.all_planes.each_with_object({}) do |plane, numbers|
-          numbers[plane.short_name.to_s] = plane.number if plane.short_name
-        end
       end
 
       # @param number [Integer]

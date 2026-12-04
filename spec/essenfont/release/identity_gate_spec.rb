@@ -149,13 +149,39 @@ RSpec.describe Essenfont::Release::IdentityGate do
       records
     end
 
-    it "passes when the files of every plane carry that plane's codepoints" do
+    it "passes when every face of the OTC is carried by one per-plane file" do
       Dir.mktmpdir("identity-complete-") do |dir|
         records = build_split_release_set(dir)
         expect(records.size).to be > 2
 
         expect(described_class.completeness_failures(dir)).to be_empty
         expect { described_class.check!(out_dir: dir) }.not_to raise_error
+      end
+    end
+
+    it "matches faces by their codepoints when every face carries base glyphs from the BMP" do
+      Dir.mktmpdir("identity-base-") do |dir|
+        otc_path = File.join(dir, "Essenfont-Regular.otc")
+        stitcher = Fontisan::Stitcher.new
+        donors.each_value { |d| stitcher.add_source(d.label, d.outline_source) }
+        # the release OTC gives every face a base repertoire that starts in
+        # the BMP; the plane 1 face gets U+0021 first, the same way (a
+        # space would not do: its empty outline is dropped from the cmap)
+        base_cp, base_info = cp_map.find { |codepoint, _| codepoint == 0x21 }
+        stitcher.include_codepoints([base_cp], from: base_info[:label], into: "plane_1")
+        cp_map.each { |cp, info| stitcher.include_codepoints([cp], from: info[:label], into: "plane_#{cp >> 16}") }
+        stitcher.write_collection(otc_path, format: :otf2)
+        { "plane_0" => "BMP", "plane_1" => "SMP" }.each do |subfont, plane|
+          stitcher.write_to(File.join(dir, "Essenfont-#{plane}.ttf"), format: :ttf, subfont: subfont)
+        end
+
+        faces = [0, 1].map do |index|
+          Fontisan::FontLoader.load(otc_path, font_index: index).table("cmap").unicode_mappings.keys
+        end
+        smp_face = faces.find { |cps| cps.any? { |cp| cp >> 16 == 1 } }
+        expect(smp_face.first >> 16).to eq(0)
+
+        expect(described_class.completeness_failures(dir)).to be_empty
       end
     end
 
@@ -168,21 +194,35 @@ RSpec.describe Essenfont::Release::IdentityGate do
         messages = described_class.completeness_failures(dir).map(&:message)
         expect(messages.size).to eq(1)
         expect(messages.first)
-          .to match(/\AEssenfont-Regular\.otc plane SMP maps \d+ codepoints but its per-plane files map \d+ \(\d+ missing, 0 unexpected\)\z/)
+          .to match(/\AEssenfont-Regular\.otc face \d+ \(plane SMP\), \d+ codepoints, is carried by no per-plane file\z/)
         expect { described_class.check!(out_dir: dir) }
-          .to raise_error(Essenfont::Release::IdentityError, /plane SMP maps \d+ codepoints/)
+          .to raise_error(Essenfont::Release::IdentityError, /face \d+ \(plane SMP\), \d+ codepoints, is carried by no per-plane file/)
       end
     end
 
     it "fails when a plane ships no file at all" do
       Dir.mktmpdir("identity-plane-missing-") do |dir|
         records = build_split_release_set(dir)
+        bmp_faces = records.count { |r| r[:plane] == "BMP" }
         records.select { |r| r[:plane] == "BMP" }.each { |r| FileUtils.rm(r[:path]) }
 
         messages = described_class.completeness_failures(dir).map(&:message)
-        expect(messages.size).to eq(1)
-        expect(messages.first)
-          .to match(/\AEssenfont-Regular\.otc plane BMP maps \d+ codepoints but its per-plane files map 0 \(\d+ missing, 0 unexpected\)\z/)
+        expect(messages.size).to eq(bmp_faces)
+        expect(messages).to all(match(/\AEssenfont-Regular\.otc face \d+ \(plane BMP\), \d+ codepoints, is carried by no per-plane file\z/))
+      end
+    end
+
+    it "fails when a shipped file matches no face of the OTC" do
+      Dir.mktmpdir("identity-extra-") do |dir|
+        build_split_release_set(dir)
+        extra = File.join(dir, "Essenfont-TIP.ttf")
+        stitcher = Fontisan::Stitcher.new
+        stitcher.add_source(:donor, donors[:noto_multani].font)
+        stitcher.include_codepoints(cp_map.keys.first(3), from: :donor, into: :main)
+        stitcher.write_to(extra, format: :ttf, subfont: :main)
+
+        messages = described_class.completeness_failures(dir).map(&:message)
+        expect(messages).to include(a_string_matching(/\AEssenfont-TIP\.ttf maps \d+ codepoints matching no face of the OTC\z/))
       end
     end
 
