@@ -46,7 +46,7 @@ module EssenfontBuild
       build_otc(cp_map:, donors:, subfont_format: :ttf)
     when :otc_cff2
       build_otc(cp_map:, donors:, subfont_format: :otf2)
-    when :'ttf-per-plane'
+    when :'ttf-per-plane', :ttf_per_plane
       build_per_plane_ttfs(cp_map:, donors:)
     when :ttf
       warn "INFO: --format=ttf emits a single BMP-only font. " \
