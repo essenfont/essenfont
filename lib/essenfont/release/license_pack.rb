@@ -190,7 +190,7 @@ module Essenfont
       end
 
       def zip_pack(out_dir, pack_dir)
-        Zip::File.open(File.join(out_dir, "license-pack.zip"), Zip::File::CREATE) do |zip|
+        Zip::File.open(File.join(out_dir, "license-pack.zip"), create: true) do |zip|
           Dir.children(pack_dir).each { |f| zip.add(f, File.join(pack_dir, f)) }
         end
       end
