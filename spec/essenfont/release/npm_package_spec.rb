@@ -64,6 +64,45 @@ RSpec.describe Essenfont::Release::NpmPackage do
     expect(File.exist?(File.join(npm_dir, "fonts", "Essenfont-BMP.woff2"))).to be(true)
   end
 
+  it "ships every part of a split plane, one rule per part" do
+    File.write(File.join(out_dir, "Essenfont-SIP-1.woff2"), "woff2-bytes")
+    File.write(File.join(out_dir, "Essenfont-SIP-2.woff2"), "woff2-bytes")
+    build
+
+    expect(Dir.children(File.join(npm_dir, "fonts")).sort)
+      .to eq(%w[Essenfont-BMP.woff2 Essenfont-SIP-1.woff2 Essenfont-SIP-2.woff2])
+    css = File.read(File.join(npm_dir, "css", "essenfont-sip.css"))
+    expect(css.scan("@font-face").size).to eq(2)
+    expect(css).to include("url('../fonts/Essenfont-SIP-1.woff2')",
+                           "url('../fonts/Essenfont-SIP-2.woff2')")
+    all_css = File.read(File.join(npm_dir, "css", "all.css"))
+    expect(all_css).to include("essenfont-bmp.css", "essenfont-sip.css")
+    expect(all_css).not_to include("essenfont-smp.css")
+    expect(File.exist?(File.join(npm_dir, "css", "essenfont-smp.css"))).to be(false)
+  end
+
+  it "gives each part of a split plane the span of its own cmap" do
+    donor_dir = ENV.fetch("ESSENFONT_DONOR_DIR",
+                          File.expand_path("../../../references/input-fonts", __dir__))
+    multani = File.join(donor_dir, "NotoSansMultani-Regular.ttf")
+    skip "donor fonts missing" unless File.exist?(multani)
+
+    font = Fontisan::FontLoader.load(multani)
+    stitcher = Fontisan::Stitcher.new
+    stitcher.add_source(:donor, font)
+    smp = font.table("cmap").unicode_mappings.keys.select { |cp| cp >> 16 == 1 }.sort
+    stitcher.include_codepoints(smp.first(3), from: :donor, into: :main)
+    stitcher.write_to(File.join(out_dir, "Essenfont-SMP-1.ttf"), format: :ttf, subfont: :main)
+    File.write(File.join(out_dir, "Essenfont-SMP-1.woff2"), "woff2-bytes")
+    cps = Fontisan::FontLoader.load(File.join(out_dir, "Essenfont-SMP-1.ttf"))
+                              .table("cmap").unicode_mappings.keys
+
+    build
+
+    expect(File.read(File.join(npm_dir, "css", "essenfont-smp.css")))
+      .to include("unicode-range: U+#{format('%X', cps.min)}-U+#{format('%X', cps.max)};")
+  end
+
   it "documents the metadata export in the staged README" do
     build
 

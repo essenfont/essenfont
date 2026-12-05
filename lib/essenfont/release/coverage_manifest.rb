@@ -36,14 +36,14 @@ module Essenfont
         faces = otc_present ? collection_faces(otc_path) : per_plane_ttf_faces(out_dir)
         codepoints = faces.each_with_object(Set.new) { |f, union| union.merge(f.codepoints) }
         cps_by_plane = codepoints.group_by { |cp| plane_number(cp) }
-        faces_by_plane = faces.group_by { |f| plane_number(f.codepoints.first) }
+        faces_by_plane = faces_by_carrier(out_dir, faces)
         files_by_plane = per_plane_files(out_dir).group_by { |file| file[:plane] }
 
         subfonts = catalog.all_planes.filter_map do |plane|
           next unless plane.short_name && Release::PLANES.include?(plane.short_name.to_sym)
 
           cps = cps_by_plane[plane.number] || []
-          plane_faces = faces_by_plane[plane.number] || []
+          plane_faces = faces_by_plane[plane.short_name.to_s] || []
           plane_files = files_by_plane[plane.short_name.to_s] || []
           next if cps.empty? && plane_faces.empty? && plane_files.empty?
 
@@ -112,6 +112,24 @@ module Essenfont
             file[:"#{format}_url"] = name if File.exist?(File.join(out_dir, name))
           end
           file
+        end
+      end
+
+      # Each face is carried by one shipped per-plane file, whose stem
+      # names the plane (the identity gate holds the two to a bijection),
+      # so a face belongs to the plane of the file with the same cmap. Its
+      # first codepoint cannot say: every face of the collection also
+      # carries the repertoire shared by all of them, and starts with one
+      # of those codepoints.
+      # @param out_dir [String]
+      # @param faces [Array<Face>]
+      # @return [Hash<String, Array<Face>>] faces grouped by plane short name
+      def faces_by_carrier(out_dir, faces)
+        per_plane_files(out_dir).each_with_object({}) do |file, groups|
+          path = File.join(out_dir, file[:ttf_url])
+          carrier = Set.new(face_of(Fontisan::FontLoader.load(path)).codepoints)
+          face = faces.find { |f| Set.new(f.codepoints) == carrier }
+          (groups[file[:plane]] ||= []) << face if face
         end
       end
 
