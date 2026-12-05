@@ -119,6 +119,32 @@ RSpec.describe Essenfont::Release::CoverageManifest do
       end
     end
 
+    it "attributes each face to the plane of the file that carries it" do
+      Dir.mktmpdir("coverage-base-spec-") do |dir|
+        # The release OTC gives every face a base repertoire that starts in
+        # the BMP, so the first codepoint would place every face there.
+        stitcher = Fontisan::Stitcher.new
+        donors.each_value { |d| stitcher.add_source(d.label, d.outline_source) }
+        base_cp, base_info = cp_map.find { |codepoint, _| codepoint == 0x21 }
+        stitcher.include_codepoints([base_cp], from: base_info[:label], into: "plane_1")
+        cp_map.each { |cp, info| stitcher.include_codepoints([cp], from: info[:label], into: "plane_#{cp >> 16}") }
+        stitcher.write_collection(File.join(dir, "Essenfont-Regular.otc"), format: :otf2)
+        { "plane_0" => "BMP", "plane_1" => "SMP" }.each do |subfont, plane|
+          stitcher.write_to(File.join(dir, "Essenfont-#{plane}.ttf"), format: :ttf, subfont: subfont)
+        end
+        glyphs = %w[BMP SMP].to_h do |plane|
+          [plane, Fontisan::FontLoader.load(File.join(dir, "Essenfont-#{plane}.ttf")).table("maxp").num_glyphs]
+        end
+
+        bmp, smp = described_class.build(out_dir: dir)[:subfonts]
+
+        expect(bmp[:face_count]).to eq(1)
+        expect(bmp[:glyph_count]).to eq(glyphs["BMP"])
+        expect(smp[:face_count]).to eq(1)
+        expect(smp[:glyph_count]).to eq(glyphs["SMP"])
+      end
+    end
+
     it "describes each plane's subfonts and keeps the shipped per-plane file references" do
       Dir.mktmpdir("coverage-planes-spec-") do |dir|
         build_release_set(dir)
